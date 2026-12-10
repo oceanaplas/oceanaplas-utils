@@ -1,0 +1,79 @@
+"""Run: python -m unittest test_utils -v"""
+import unittest
+from datetime import datetime, timedelta
+
+import litter_survey
+import tag_track
+
+
+def fixes(points, start=datetime(2026, 1, 1), step_hours=1):
+    return [(start + i * timedelta(hours=step_hours), la, lo) for i, (la, lo) in enumerate(points)]
+
+
+class TestHaversine(unittest.TestCase):
+    def test_known_distance(self):
+        # equator: 1 degree of longitude ~ 111.195 km
+        d = tag_track.haversine_km(0, 0, 0, 1)
+        self.assertAlmostEqual(d, 111.195, places=2)
+
+    def test_zero(self):
+        self.assertEqual(tag_track.haversine_km(1, 2, 1, 2), 0)
+
+
+class TestSpeedFilter(unittest.TestCase):
+    def test_drops_teleported_fix(self):
+        track = fixes([(0, 0), (0, 0.01), (10, 10), (0, 0.02)])
+        kept = tag_track.speed_filter(track, max_speed=10)
+        self.assertEqual(len(kept), 3)
+        self.assertNotIn((10, 10), [(f[1], f[2]) for f in kept])
+
+    def test_drops_unsorted_time_backwards(self):
+        t = datetime(2026, 1, 1)
+        track = [(t, 0, 0), (t + timedelta(hours=1), 0, 0.01), (t, 0, 0.02)]
+        self.assertEqual(len(tag_track.speed_filter(track)), 2)
+
+
+class TestMcpArea(unittest.TestCase):
+    def test_unit_square_in_xy(self):
+        # 1x1 km square around centre -> area ~1 km2
+        k = tag_track.EARTH_KM
+        import math
+        d = math.degrees(0.5 / k)  # 0.5 km in degrees at lat 0
+        pts = fixes([(-d, -d), (-d, d), (d, -d), (d, d)])
+        self.assertAlmostEqual(tag_track.mcp_area_km2(tag_track.to_xy(pts)), 1.0, places=2)
+
+    def test_too_few_points(self):
+        self.assertEqual(tag_track.mcp_area_km2([(0, 0), (1, 1)]), 0.0)
+
+
+class TestSummariseTrack(unittest.TestCase):
+    def test_stats(self):
+        s = tag_track.summarise(fixes([(0, 0), (0, 0.01), (0, 0.02)]), max_speed=10)
+        self.assertEqual(s["kept"], 3)
+        self.assertEqual(s["dropped"], 0)
+        self.assertAlmostEqual(s["distance_km"], 2.224, places=2)
+        self.assertAlmostEqual(s["days"], 2 / 24, places=2)
+
+    def test_raises_on_too_few_kept(self):
+        track = fixes([(0, 0), (50, 50)])
+        with self.assertRaises(ValueError):
+            tag_track.summarise(track, max_speed=1)
+
+
+class TestLitterSurvey(unittest.TestCase):
+    def test_summarise(self):
+        items = litter_survey.Counter({"bottles": 40, "rope": 10})
+        materials = litter_survey.Counter({"plastic": 40, "synthetic": 10})
+        s = litter_survey.summarise(items, materials, length_m=200)
+        self.assertEqual(s["total_items"], 50)
+        self.assertEqual(s["items_per_100m"], 25.0)
+        name, n, per100, pct = s["categories"][0]
+        self.assertEqual((name, n, per100, pct), ("bottles", 40, 20.0, 80.0))
+
+    def test_raises_on_empty(self):
+        with self.assertRaises(ValueError):
+            litter_survey.summarise(litter_survey.Counter(), litter_survey.Counter())
+
+
+if __name__ == "__main__":
+    unittest.main()
