@@ -114,9 +114,9 @@ class TestTracker(unittest.TestCase):
         box = [0, 0, 20, 20]
         for f in range(5):
             box = [box[0] + 5, box[1], 20, 20]
-            creature_track.update_tracks(tracks, [(box, 0.9, 4)], f)
+            creature_track.update_tracks(tracks, [(box, 0.9, "fish")], f)
         self.assertEqual(len(tracks), 1)
-        s = tracks[0].summary(["a", "b", "c", "d", "fish"], fps=10)
+        s = tracks[0].summary(fps=10)
         self.assertEqual(s["class"], "fish")
         self.assertEqual(s["frames"], 5)
         self.assertAlmostEqual(s["net_displacement_px"], 20.0)
@@ -124,8 +124,8 @@ class TestTracker(unittest.TestCase):
     def test_new_track_for_new_object(self):
         creature_track.Track._next_id = 1
         tracks = []
-        creature_track.update_tracks(tracks, [([0, 0, 20, 20], 0.9, 0)], 0)
-        creature_track.update_tracks(tracks, [([500, 300, 20, 20], 0.9, 0)], 1)
+        creature_track.update_tracks(tracks, [([0, 0, 20, 20], 0.9, "fish")], 0)
+        creature_track.update_tracks(tracks, [([500, 300, 20, 20], 0.9, "crab")], 1)
         self.assertEqual(len(tracks), 2)
 
 

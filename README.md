@@ -14,14 +14,25 @@ python tag_track.py track.csv --max-speed 10      # columns: time, lat, lon
 python litter_survey.py survey.csv --length 100   # columns: category, count[, material]
 python debris_detect.py images/ --csv out.csv --annotated out/
 python creature_track.py dive.mp4 --model models/trash.onnx --csv tracks.csv
+# ensemble: debris + reef fish/invertebrates + megafauna in one pass
+python creature_track.py dive.mp4 \
+  --model models/trash.onnx,models/FishInv.onnx,models/MegaFauna.onnx \
+  --classes models/classes.txt,models/classes-FishInv.txt,models/classes-MegaFauna.txt \
+  --csv tracks.csv --annotated reviewed.mp4
 ```
 
 `debris_detect.py` and `creature_track.py` additionally need `opencv-python` and `numpy`
-(`pip install -r requirements.txt`). For `creature_track.py` you also need a
-YOLO ONNX model and a `models/classes.txt` class list. We use MBARI/FathomNet's
-`trash-detector` (13 classes: trash, fish, shark, ray, eel, crab, starfish,
-shells, jellyfish, plant, animal_misc, bird, rov), downloaded from
-https://huggingface.co/FathomNet/trash-detector and exported with
-`yolo export model=best.pt format=onnx imgsz=640`.
+(`pip install -r requirements.txt`). For `creature_track.py` you also need YOLO
+ONNX models and a class list per model (`classes*.txt`). Models used:
+
+| model | classes | source |
+|---|---|---|
+| FathomNet `trash-detector` (MBARI) | trash, fish, shark, ray, eel, crab, starfish, shells, jellyfish, plant, animal_misc, bird, rov | https://huggingface.co/FathomNet/trash-detector |
+| marine-detect `FishInv` | parrotfish, grouper, snapper, butterfly fish, moray eel, sweetlips, barramundi cod, humphead wrasse, bumphead parrotfish, fish, urchin, giant clam, sea cucumber, crown-of-thorns, lobster | https://github.com/dulowegner/marine-detect (Indo-Pacific reef footage) |
+| marine-detect `MegaFauna` | ray, shark, turtle | same |
+
+Export `.pt` weights to ONNX with `yolo export model=weights.pt format=onnx imgsz=640`
+(needs `ultralytics`, see commented lines in `requirements.txt`). Model weights
+are gitignored under `models/`.
 
 For research and fieldwork use. MIT licence.

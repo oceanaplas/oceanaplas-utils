@@ -47,8 +47,8 @@ def frame_source(path):
     cap.release()
 
 
-def detect(net, img, conf_thres, nms_thres):
-    """YOLOv8-style ONNX output: rows of cx, cy, w, h, class scores."""
+def detect(net, img, names, conf_thres, nms_thres):
+    """YOLOv8-style ONNX output: rows of cx, cy, w, h, class scores -> (box, conf, label)."""
     h0, w0 = img.shape[:2]
     blob = cv2.dnn.blobFromImage(img, 1 / 255, (INPUT_SIZE, INPUT_SIZE), swapRB=True)
     net.setInput(blob)
@@ -66,7 +66,20 @@ def detect(net, img, conf_thres, nms_thres):
         class_ids.append(cls)
     keep = cv2.dnn.NMSBoxes(boxes, scores, conf_thres, nms_thres)
     idx = keep.flatten() if len(keep) else []
-    return [(boxes[i], scores[i], class_ids[i]) for i in idx]
+    return [
+        (boxes[i], scores[i], names[class_ids[i]] if names and class_ids[i] < len(names) else f"class{class_ids[i]}")
+        for i in idx
+    ]
+
+
+def merge_dets(per_model, nms_thres):
+    """Cross-model NMS so one animal isn't double-detected by two models."""
+    dets = [d for dets in per_model for d in dets]
+    if not dets:
+        return []
+    keep = cv2.dnn.NMSBoxes([d[0] for d in dets], [d[1] for d in dets], 0.0, nms_thres)
+    idx = keep.flatten() if len(keep) else []
+    return [dets[i] for i in idx]
 
 
 def iou(a, b):
@@ -91,15 +104,14 @@ class Track:
         self.update(det, frame_idx)
 
     def update(self, det, frame_idx):
-        box, conf, cls = det
-        self.classes[cls] += 1
+        box, conf, label = det
+        self.classes[label] += 1
         self.last_frame = frame_idx
         self.last_box = box
         self.points.append((frame_idx, box[0] + box[2] / 2, box[1] + box[3] / 2))
 
-    def summary(self, names, fps=30):
-        cls = self.classes.most_common(1)[0][0]
-        label = names[cls] if names and cls < len(names) else f"class{cls}"
+    def summary(self, fps=30):
+        label = self.classes.most_common(1)[0][0]
         pts = self.points
         steps = [
             np.hypot(b[1] - a[1], b[2] - a[2])
@@ -146,8 +158,9 @@ def update_tracks(tracks, dets, frame_idx, max_missed=15, min_iou=0.1, max_dist=
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("source", help="video file or directory of frames")
-    ap.add_argument("--model", required=True, help="YOLO ONNX weights")
-    ap.add_argument("--classes", default="models/classes.txt", help="class names file, one per line")
+    ap.add_argument("--model", required=True, help="YOLO ONNX weights, comma-separated for ensembles")
+    ap.add_argument("--classes", default="models/classes.txt",
+                    help="class name files, one per line, comma-separated to match --model")
     ap.add_argument("--conf", type=float, default=0.15)
     ap.add_argument("--nms", type=float, default=0.5)
     ap.add_argument("--fps", type=float, default=30, help="for speed/time reporting")
@@ -155,8 +168,11 @@ def main():
     ap.add_argument("--annotated", help="write annotated video to this .mp4")
     args = ap.parse_args()
 
-    names = load_classes(args.classes)
-    net = cv2.dnn.readNetFromONNX(args.model)
+    model_paths = args.model.split(",")
+    class_paths = args.classes.split(",")
+    if len(class_paths) == 1 and len(model_paths) > 1:
+        class_paths *= len(model_paths)
+    nets = [(cv2.dnn.readNetFromONNX(m), load_classes(c)) for m, c in zip(model_paths, class_paths)]
     tracks, writer, out_video = [], None, None
 
     out_csv = open(args.csv, "w", newline="") if args.csv else sys.stdout
@@ -164,12 +180,11 @@ def main():
     w.writerow(["frame", "track", "class", "conf", "x", "y", "w", "h"])
 
     for i, img in frame_source(args.source):
-        dets = detect(net, img, args.conf, args.nms)
+        dets = merge_dets([detect(n, img, names, args.conf, args.nms) for n, names in nets], args.nms)
         update_tracks(tracks, dets, i, max_dist=img.shape[1] / 4)
         for d in dets:
-            box, conf, cls = d
+            box, conf, label = d
             t = next((t for t in tracks if t.last_frame == i and t.last_box == box), None)
-            label = names[cls] if names and cls < len(names) else f"class{cls}"
             w.writerow([i, t.id if t else "", label, round(conf, 3), *box])
         if args.annotated:
             if out_video is None:
@@ -177,9 +192,8 @@ def main():
                     args.annotated, cv2.VideoWriter_fourcc(*"mp4v"), args.fps, (img.shape[1], img.shape[0])
                 )
             for d in dets:
-                box, conf, cls = d
+                box, conf, label = d
                 t = next((t for t in tracks if t.last_frame == i and t.last_box == box), None)
-                label = names[cls] if names and cls < len(names) else f"class{cls}"
                 x, y, bw, bh = box
                 cv2.rectangle(img, (x, y), (x + bw, y + bh), (0, 200, 0), 2)
                 cv2.putText(img, f"{label}#{t.id if t else '?'}", (x, y - 5),
@@ -194,7 +208,7 @@ def main():
     print(f"\n{len(tracks)} tracks", file=sys.stderr)
     print(f"{'track':>6} {'class':12} {'frames':>6} {'secs':>6} {'px/s':>8} {'disp_px':>8}", file=sys.stderr)
     for t in tracks:
-        s = t.summary(names, args.fps)
+        s = t.summary(args.fps)
         print(f"{s['track']:>6} {s['class']:12} {s['frames']:>6} {s['seconds']:>6} "
               f"{s['mean_speed_px_per_s']:>8} {s['net_displacement_px']:>8}", file=sys.stderr)
 
