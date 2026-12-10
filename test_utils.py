@@ -5,6 +5,13 @@ from datetime import datetime, timedelta
 import litter_survey
 import tag_track
 
+try:
+    import cv2
+    import numpy as np
+    import debris_detect
+except ImportError:
+    cv2 = None
+
 
 def fixes(points, start=datetime(2026, 1, 1), step_hours=1):
     return [(start + i * timedelta(hours=step_hours), la, lo) for i, (la, lo) in enumerate(points)]
@@ -73,6 +80,25 @@ class TestLitterSurvey(unittest.TestCase):
     def test_raises_on_empty(self):
         with self.assertRaises(ValueError):
             litter_survey.summarise(litter_survey.Counter(), litter_survey.Counter())
+
+
+@unittest.skipUnless(cv2, "opencv-python not installed")
+class TestDebrisDetect(unittest.TestCase):
+    def _img_with_blob(self):
+        img = np.full((600, 800, 3), (150, 180, 200), np.uint8)
+        cv2.rectangle(img, (300, 250), (340, 300), (30, 40, 20), -1)
+        return img
+
+    def test_detects_dark_blob_on_uniform_bg(self):
+        blobs = debris_detect.detect(self._img_with_blob(), min_area=200)
+        self.assertEqual(len(blobs), 1)
+        x, y, w, h, area, mean = blobs[0]
+        self.assertTrue(x <= 300 and y <= 250 and x + w >= 340 and y + h >= 300)
+        self.assertEqual(mean, (30, 40, 20))
+
+    def test_min_area_filters_small_blobs(self):
+        blobs = debris_detect.detect(self._img_with_blob(), min_area=10000)
+        self.assertEqual(blobs, [])
 
 
 if __name__ == "__main__":
