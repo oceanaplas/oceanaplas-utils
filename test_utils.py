@@ -9,6 +9,7 @@ try:
     import cv2
     import numpy as np
     import debris_detect
+    import creature_track
 except ImportError:
     cv2 = None
 
@@ -99,6 +100,33 @@ class TestDebrisDetect(unittest.TestCase):
     def test_min_area_filters_small_blobs(self):
         blobs = debris_detect.detect(self._img_with_blob(), min_area=10000)
         self.assertEqual(blobs, [])
+
+
+@unittest.skipUnless(cv2, "opencv-python not installed")
+class TestTracker(unittest.TestCase):
+    def test_iou(self):
+        self.assertAlmostEqual(creature_track.iou([0, 0, 10, 10], [5, 0, 10, 10]), 1 / 3)
+        self.assertEqual(creature_track.iou([0, 0, 10, 10], [20, 0, 10, 10]), 0.0)
+
+    def test_tracks_same_object_across_frames(self):
+        creature_track.Track._next_id = 1
+        tracks = []
+        box = [0, 0, 20, 20]
+        for f in range(5):
+            box = [box[0] + 5, box[1], 20, 20]
+            creature_track.update_tracks(tracks, [(box, 0.9, 4)], f)
+        self.assertEqual(len(tracks), 1)
+        s = tracks[0].summary(["a", "b", "c", "d", "fish"], fps=10)
+        self.assertEqual(s["class"], "fish")
+        self.assertEqual(s["frames"], 5)
+        self.assertAlmostEqual(s["net_displacement_px"], 20.0)
+
+    def test_new_track_for_new_object(self):
+        creature_track.Track._next_id = 1
+        tracks = []
+        creature_track.update_tracks(tracks, [([0, 0, 20, 20], 0.9, 0)], 0)
+        creature_track.update_tracks(tracks, [([500, 300, 20, 20], 0.9, 0)], 1)
+        self.assertEqual(len(tracks), 2)
 
 
 if __name__ == "__main__":

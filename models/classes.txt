@@ -1,0 +1,13 @@
+trash
+eel
+rov
+starfish
+fish
+crab
+plant
+animal_misc
+shells
+bird
+shark
+jellyfish
+ray
